@@ -1,7 +1,7 @@
 # EarthSnail Ground-Truth Differential Oracle Manifest
 
-**Generator**: `oracle_staging/generate_golden_fixtures.py` + `oracle_staging/run_obspy_baseline_bench.py`  
-**Verification Suite**: `oracle_staging/test_verify_fixtures.py`  
+**Generator**: `scripts/oracle/generate_golden_fixtures.py` + `scripts/oracle/run_obspy_baseline_bench.py`  
+**Verification Suite**: `scripts/oracle/test_verify_fixtures.py`  
 **Isolated Runtime (`.venv`)**: CPython `3.12.13` (`uv 0.13.4`), `obspy==1.5.1`, `scipy==1.18.1`, `numpy==2.5.5`, `geographiclib==2.1`, `psutil==7.2.2`
 
 All JSON fixtures are serialized with `allow_nan=False` (strict IEEE-754 finite `f64` precision, zero `NaN`/`Infinity` tokens) and SHA-256 checksums pinning every binary/XML/ASCII fixture.
@@ -11,18 +11,21 @@ All JSON fixtures are serialized with `allow_nan=False` (strict IEEE-754 finite 
 ## 1. Directory Layout
 
 ```text
-oracle_staging/
+scripts/oracle/
 ├── generate_golden_fixtures.py      # Deterministic golden fixture generator
 ├── run_obspy_baseline_bench.py      # Subprocess-isolated ObsPy/SciPy/TauPy benchmark runner
 ├── test_verify_fixtures.py          # Pytest integrity & parity audit suite
-├── obspy_baseline_bench.json        # Measured ObsPy latency, throughput, tracemalloc & OS peak RSS
-├── requirements.txt                 # Exact frozen uv venv package versions
+└── requirements.txt                 # Exact frozen venv package versions
+
+results/
+└── obspy_baseline_bench.json        # Measured ObsPy latency, throughput, tracemalloc & OS peak RSS
+
+tests/fixtures/
 ├── MANIFEST.md                      # This schema & algorithmic specification
-└── fixtures/
-    ├── geodesics.json               # 25 WGS84 coordinate pairs across 6 regimes
-    ├── dsp.json                     # Full DSP, filtering, deconvolution, pickers, 3C, noise, Lanczos
-    ├── taup.json                    # iasp91 / ak135 / prem travel times, pierce points & ray paths
-    └── io/
+├── geodesics.json                   # 25 WGS84 coordinate pairs across 6 regimes
+├── dsp.json                         # Full DSP, filtering, deconvolution, pickers, 3C, noise, Lanczos
+├── taup.json                        # iasp91 / ak135 / prem travel times, pierce points & ray paths
+└── io/
         ├── test_le.sac              # SAC Binary v6 Little-Endian (500 samples, 100 Hz, LCALDA=true)
         ├── test_be.sac              # SAC Binary v6 Big-Endian (identical waveform & headers)
         ├── test_alpha.sac           # SAC Alphanumeric (SACXY) representation

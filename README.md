@@ -37,6 +37,27 @@ Every workspace crate compiles with **0 external runtime crate dependencies** an
 
 Detailed mathematical formulations and wire specifications are documented in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
+```mermaid
+flowchart TD
+    CORE["earthsnail-core (no_std + alloc, forbid unsafe) — Time, 158-word SAC, WGS84, Scratch, SVG"]
+    IO["earthsnail-io (no_std + alloc core, forbid unsafe) — SAC, MS2/MS3 Steim-1/2, StationXML, QuakeML, FDSN, SeedLink"]
+    DSP["earthsnail-dsp (no_std + alloc, forbid unsafe) — FFT, SOS IIR, Deconv, PPSD, Morse/Baer/AIC, 3C, RF, f-k, MT"]
+    TAUP["earthsnail-taup (no_std + alloc, forbid unsafe) — iasp91/ak135/prem, Buland-Chapman tau(p), 4D Huber-IRLS"]
+    SAC["earthsnail-sac (forbid unsafe) — 14-Subcommand CLI, SAC REPL, .m Macros, Publication SVG"]
+    WASM["earthsnail-wasm (Miri-verified C-ABI + wasm32 +simd128) — earthsnail.h, WebGL2 Studio, Python ctypes"]
+
+    CORE --> IO
+    CORE --> DSP
+    CORE --> TAUP
+    IO --> SAC
+    DSP --> SAC
+    TAUP --> SAC
+    CORE --> WASM
+    IO --> WASM
+    DSP --> WASM
+    TAUP --> WASM
+```
+
 | Crate / Artifact | Attributes | Core Responsibilities |
 | :--- | :--- | :--- |
 | [`crates/earthsnail-core`](crates/earthsnail-core) | `#![no_std] + alloc`, `#![forbid(unsafe_code)]`, `0` deps | Nanosecond `UtcTimestamp(i128)` with drift-free rational sample indexing; complete 158-word (632 B) `SacHeader` with `LCALDA` auto-geodesics & v7 22-double footer; `Trace`/`Stream`; `StationInventory` & `ChannelResponse`; `EventCatalog` & `MomentTensor6`; antipodal-safe Karney WGS84/GRS80 geodesics; `ScratchWorkspace`; W3C SVG 1.1 builder. |
@@ -44,7 +65,7 @@ Detailed mathematical formulations and wire specifications are documented in [`d
 | [`crates/earthsnail-dsp`](crates/earthsnail-dsp) | `#![no_std] + alloc`, `#![forbid(unsafe_code)]`, `0` ext deps | Mixed radix-4/2 Cooley–Tukey + `u128`-phase Bluestein FFT; pre-warped bilinear SOS `Butterworth`, `Chebyshev1/2`, & `Bessel` (106-bit double-double Aberth–Ehrlich root polish, causal, SAC/ObsPy 2-pass, & `sosfiltfilt`); vectorized multi-stage `StationXML`/`SACPZ` `remove_response`; McNamara `PPSD` & Peterson `NLNM`/`NHNM`; Morlet CWT & `HVSR`; 3-pt **Discrete Morse** spike-immune picker, `pk_baer`, `STA/LTA`, `AIC`; 3C rotations & Flinn polarization; Ligorría–Ammon `RF`; Silver–Chan `SKS`; conventional & Capon MVDR `f-k`; Nigam–Jennings response spectra; `ISO + DC + CLVD` moment tensors. |
 | [`crates/earthsnail-taup`](crates/earthsnail-taup) | `#![no_std] + alloc`, `#![forbid(unsafe_code)]`, `0` ext deps | Compile-time `const` `iasp91`, `ak135`, & `prem` models + runtime `.nd`/`.tvel` compilers; analytical Buland–Chapman Bullen power-law $\tau(p)$, $\Delta(p)$, $T(p)$ integration across LVZ shadow zones & outer/inner core; full IASPEI phase grammar (`time`, `pierce`, `path`, `curve`); Dziewonski–Gilbert WGS84 ellipticity; Um–Thurber 3D pseudo-bending + damped Huber-IRLS 4D hypocenter locator with analytical $4 \times 4$ covariance. |
 | [`crates/earthsnail-sac`](crates/earthsnail-sac) | `#![forbid(unsafe_code)]`, `0` ext deps | Dual-mode binary (`earthsnail` 14-subcommand structured CLI with `--json` + `es-sac` interactive `SAC>` shell & `.m` macro runner with blackboard variables, inline math, unlimited trace slots, `undo`, native `taup setsac` `T0..T9` stamping, and publication SVG plotting). |
-| [`crates/earthsnail-wasm`](crates/earthsnail-wasm), [`studio/`](studio), [`python/`](python) | Miri Stacked/Tree Borrows verified, `wasm32 +simd128` | 33-function `extern "C"` ABI (`ESWF`/`ESTT`/`ESRP`/`ESPP` wire frames, `512 MiB` cap); single-file offline WebGL2 + WASM32 Studio (`studio/earthsnail_portable_studio.html`, `0` CDN URLs); zero-dependency Python `ctypes` package (`python/earthsnail/`). |
+| [`crates/earthsnail-wasm`](crates/earthsnail-wasm), [`studio/`](studio), [`python/`](python) | Miri Stacked/Tree Borrows verified, `wasm32 +simd128` | 33-function `extern "C"` ABI with ANSI C99/C11/C++17 header ([`earthsnail.h`](crates/earthsnail-wasm/include/earthsnail.h), `ESWF`/`ESTT`/`ESRP`/`ESPP` wire frames, `512 MiB` cap); single-file offline WebGL2 + WASM32 Studio (`studio/earthsnail_portable_studio.html`, `0` CDN URLs); zero-dependency typed Python `ctypes` package (`python/earthsnail/`). |
 
 ---
 
@@ -186,7 +207,7 @@ fn main() -> earthsnail_core::Result<()> {
 }
 ```
 
-### 5.5 Zero-Dependency Python `ctypes` Bindings
+### 5.5 Zero-Dependency Python `ctypes` Bindings & C99/C11/C++17 Header
 
 ```python
 import earthsnail as es
@@ -198,6 +219,8 @@ geo = es.wgs84_geodesic(38.297, 142.373, -35.3187, 148.9963)
 arrivals = es.taup_travel_times(distance_deg=geo.gcarc_deg, depth_km=29.0, model="iasp91", phases=("P", "S", "PcP"))
 print(traces[0].seed_id, f"{geo.distance_m / 1e3:.2f} km", arrivals[0])
 ```
+
+Run the native FFI test suite via `pytest -v` or `PYTHONPATH=python python -B -m earthsnail.selftest`. For C/C++ consumers, include [`crates/earthsnail-wasm/include/earthsnail.h`](crates/earthsnail-wasm/include/earthsnail.h) (strictly verified under `-std=c99`, `-std=c11`, and `-std=c++17` with `-Wall -Wextra -Wpedantic -Werror`).
 
 ### 5.6 Single-File Offline WebGL2 + `WASM32 +simd128` Workstation
 

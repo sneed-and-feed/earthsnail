@@ -130,17 +130,12 @@ function resolveTargetDir() {
   if (process.env.CARGO_TARGET_DIR) {
     return path.resolve(process.env.CARGO_TARGET_DIR);
   }
-  const studioWorkerTarget = path.join(REPO_ROOT, "target_workers", "studio_wasm");
-  if (fs.existsSync(studioWorkerTarget)) {
-    return studioWorkerTarget;
-  }
   return path.join(REPO_ROOT, "target");
 }
 
 function findOrBuildWasm(targetDir) {
   const candidates = [
     path.join(targetDir, "wasm32-unknown-unknown", "release", "earthsnail_wasm.wasm"),
-    path.join(REPO_ROOT, "target_workers", "studio_wasm", "wasm32-unknown-unknown", "release", "earthsnail_wasm.wasm"),
     path.join(REPO_ROOT, "target", "wasm32-unknown-unknown", "release", "earthsnail_wasm.wasm"),
   ];
   for (const cand of candidates) {

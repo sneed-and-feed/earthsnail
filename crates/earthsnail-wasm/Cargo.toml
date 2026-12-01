@@ -3,9 +3,13 @@ name = "earthsnail-wasm"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+authors.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "../../README.md"
 description = "Miri-verified C-ABI and WebAssembly (+simd128) interface for EarthSnail Studio and Python bindings."
+keywords = ["seismology", "wasm", "simd", "ffi", "geophysics"]
+categories = ["wasm", "science", "api-bindings"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]

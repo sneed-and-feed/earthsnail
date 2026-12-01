@@ -1,5 +1,5 @@
 //! Exhaustive differential parity verification against every entry in
-//! `oracle_staging/fixtures/dsp.json` (ObsPy 1.4 / SciPy 1.15 / NumPy 2.x ground truth).
+//! `tests/fixtures/dsp.json` (ObsPy 1.5.1 / SciPy 1.18.1 / NumPy 2.5.5 ground truth).
 #![cfg(not(miri))]
 
 use std::collections::BTreeMap;
@@ -242,18 +242,20 @@ impl<'a> JsonParser<'a> {
 
 fn oracle_fixtures_dir() -> PathBuf {
     if let Ok(custom) = std::env::var("EARTHSNAIL_ORACLE_FIXTURES") {
-        return PathBuf::from(custom);
+        let p = PathBuf::from(custom);
+        if p.exists() {
+            return p;
+        }
     }
     let repo_fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
-    if repo_fixtures.join("dsp.json").exists()
-        && repo_fixtures.join("io/metadata_expected.json").exists()
-    {
-        return repo_fixtures;
-    }
-    PathBuf::from(
-        r"C:\Users\x\.gemini\antigravity\brain\566443e0-66bc-4144-a363-aad888d88d34\scratch\oracle_staging\fixtures",
-    )
+    assert!(
+        repo_fixtures.join("dsp.json").exists()
+            && repo_fixtures.join("io/metadata_expected.json").exists(),
+        "could not locate oracle fixtures in EARTHSNAIL_ORACLE_FIXTURES or {}",
+        repo_fixtures.display()
+    );
+    repo_fixtures
 }
 
 fn load_json(rel_path: &str) -> JsonVal {

@@ -3,9 +3,13 @@ name = "earthsnail-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+authors.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "../../README.md"
 description = "Zero-dependency core seismological types, 158-word SAC headers, WGS84 geodesics, responses, catalogs, and SVG primitives."
+keywords = ["seismology", "geophysics", "no-std", "sac", "geodesics"]
+categories = ["no-std", "science", "mathematics", "data-structures"]
 
 [features]
 default = ["std"]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Pytest verification suite auditing every generated binary & JSON fixture and
-benchmark receipt in `oracle_staging/`.
+Pytest verification suite auditing every generated binary & JSON fixture in
+`tests/fixtures/` and benchmark receipt in `results/obspy_baseline_bench.json`.
 """
 
 from __future__ import annotations

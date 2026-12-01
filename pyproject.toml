@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,17 +7,41 @@ name = "earthsnail"
 version = "0.1.0"
 description = "Zero-bloat Python ctypes bindings for the EarthSnail 100% Rust seismological engine (SAC, miniSEED v2/v3, StationXML, DSP, Morse picker, WGS84 geodesics, TauP)."
 readme = "README.md"
+authors = [
+    { name = "Noah Cohen" },
+]
+license = "CC0-1.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.9"
-license = { text = "CC0-1.0" }
 dependencies = []
-keywords = ["seismology", "geophysics", "sac", "mseed", "taup", "obspy", "rust"]
+keywords = ["seismology", "geophysics", "sac", "mseed", "taup", "obspy", "rust", "ffi"]
 classifiers = [
     "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
+    "Programming Language :: C",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Rust",
     "Topic :: Scientific/Engineering :: Physics",
+    "Typing :: Typed",
 ]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/sneed-and-feed/earthsnail"
+Repository = "https://github.com/sneed-and-feed/earthsnail"
+Documentation = "https://github.com/sneed-and-feed/earthsnail"
+Issues = "https://github.com/sneed-and-feed/earthsnail/issues"
 
 [tool.setuptools]
 package-dir = { "" = "python" }
@@ -25,3 +49,11 @@ package-dir = { "" = "python" }
 [tool.setuptools.packages.find]
 where = ["python"]
 include = ["earthsnail*"]
+
+[tool.setuptools.package-data]
+earthsnail = ["py.typed", "*.dll", "*.so", "*.dylib"]
+
+[tool.pytest.ini_options]
+pythonpath = ["python"]
+testpaths = ["python/tests"]
+python_files = ["test_*.py"]

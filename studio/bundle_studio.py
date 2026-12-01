@@ -23,10 +23,6 @@ STUDIO_DIR = pathlib.Path(__file__).resolve().parent
 REPO_ROOT = STUDIO_DIR.parent
 DEFAULT_HTML = STUDIO_DIR / "earthsnail_portable_studio.html"
 
-ORACLE_FALLBACK_DIR = pathlib.Path(
-    r"C:\Users\x\.gemini\antigravity\brain\566443e0-66bc-4144-a363-aad888d88d34\scratch\oracle_staging\fixtures\io\real_event"
-)
-
 
 def _read_leb128_u32(buf: bytes, offset: int) -> tuple[int, int]:
     result = 0
@@ -126,23 +122,9 @@ def find_default_wasm() -> pathlib.Path:
         candidates.append(
             pathlib.Path(env_target) / "wasm32-unknown-unknown" / "release" / "earthsnail_wasm.wasm"
         )
-    candidates.extend(
-        [
-            REPO_ROOT
-            / "target_workers"
-            / "studio_wasm"
-            / "wasm32-unknown-unknown"
-            / "release"
-            / "earthsnail_wasm.wasm",
-            REPO_ROOT / "target" / "wasm32-unknown-unknown" / "release" / "earthsnail_wasm.wasm",
-        ]
+    candidates.append(
+        REPO_ROOT / "target" / "wasm32-unknown-unknown" / "release" / "earthsnail_wasm.wasm"
     )
-    tw = REPO_ROOT / "target_workers"
-    if tw.is_dir():
-        for child in sorted(tw.iterdir()):
-            cand = child / "wasm32-unknown-unknown" / "release" / "earthsnail_wasm.wasm"
-            if cand not in candidates:
-                candidates.append(cand)
     for c in candidates:
         if c.is_file():
             return c
@@ -153,16 +135,20 @@ def find_default_wasm() -> pathlib.Path:
 
 
 def find_real_event_files() -> tuple[pathlib.Path, pathlib.Path]:
-    dirs = [
-        REPO_ROOT / "tests" / "fixtures" / "io" / "real_event",
-        ORACLE_FALLBACK_DIR,
-    ]
+    dirs: list[pathlib.Path] = []
+    env_fixtures = os.environ.get("EARTHSNAIL_ORACLE_FIXTURES")
+    if env_fixtures:
+        dirs.append(pathlib.Path(env_fixtures) / "io" / "real_event")
+    dirs.append(REPO_ROOT / "tests" / "fixtures" / "io" / "real_event")
     for d in dirs:
         mseed = d / "real_3c.mseed"
         xml = d / "real_3c_station.xml"
         if mseed.is_file() and xml.is_file():
             return mseed, xml
-    raise FileNotFoundError("Could not locate real_3c.mseed and real_3c_station.xml fixtures")
+    raise FileNotFoundError(
+        "Could not locate real_3c.mseed and real_3c_station.xml under tests/fixtures/io/real_event "
+        "(or EARTHSNAIL_ORACLE_FIXTURES)."
+    )
 
 
 def replace_const_b64(html: str, const_name: str, b64_val: str) -> str:

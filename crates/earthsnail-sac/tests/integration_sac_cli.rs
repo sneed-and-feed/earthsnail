@@ -27,8 +27,8 @@ use earthsnail_sac::{
 use earthsnail_taup::TauModel;
 use proptest::prelude::*;
 
-/// Portable 3-tier fixture directory resolver (`EARTHSNAIL_ORACLE_FIXTURES` -> `../../tests/fixtures`
-/// -> `oracle_staging/fixtures`), matching `earthsnail-io`, `earthsnail-dsp`, and `earthsnail-taup`.
+/// Portable fixture directory resolver (`EARTHSNAIL_ORACLE_FIXTURES` -> `../../tests/fixtures`),
+/// matching `earthsnail-io`, `earthsnail-dsp`, and `earthsnail-taup`.
 fn oracle_fixtures_dir() -> PathBuf {
     if let Ok(custom) = std::env::var("EARTHSNAIL_ORACLE_FIXTURES") {
         let p = PathBuf::from(custom);
@@ -37,17 +37,12 @@ fn oracle_fixtures_dir() -> PathBuf {
         }
     }
     let repo_frozen = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
-    if repo_frozen.exists() {
-        return repo_frozen;
-    }
-    let staging = PathBuf::from(
-        r"C:\Users\x\.gemini\antigravity\brain\566443e0-66bc-4144-a363-aad888d88d34\scratch\oracle_staging\fixtures",
-    );
     assert!(
-        staging.exists(),
-        "could not locate oracle fixtures in EARTHSNAIL_ORACLE_FIXTURES, ../../tests/fixtures, or scratch staging"
+        repo_frozen.exists(),
+        "could not locate oracle fixtures in EARTHSNAIL_ORACLE_FIXTURES or {}",
+        repo_frozen.display()
     );
-    staging
+    repo_frozen
 }
 
 struct TempWorkDir {

@@ -202,24 +202,23 @@ impl<'a> JsonParser<'a> {
 }
 
 fn load_taup_fixture() -> JsonVal {
+    if let Ok(custom) = std::env::var("EARTHSNAIL_ORACLE_FIXTURES") {
+        let p = PathBuf::from(custom).join("taup.json");
+        if p.exists() {
+            let text = fs::read_to_string(&p)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", p.display()));
+            return JsonParser::parse(&text);
+        }
+    }
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let local_fixture = manifest_dir.join("../../tests/fixtures/taup.json");
-    let staging_fixture = PathBuf::from(
-        r"C:\Users\x\.gemini\antigravity\brain\566443e0-66bc-4144-a363-aad888d88d34\scratch\oracle_staging\fixtures\taup.json",
+    assert!(
+        local_fixture.exists(),
+        "taup.json not found in EARTHSNAIL_ORACLE_FIXTURES or {}",
+        local_fixture.display()
     );
-    let path = if local_fixture.exists() {
-        local_fixture
-    } else if staging_fixture.exists() {
-        staging_fixture
-    } else {
-        panic!(
-            "taup.json not found at {} or {}",
-            local_fixture.display(),
-            staging_fixture.display()
-        );
-    };
-    let text = fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+    let text = fs::read_to_string(&local_fixture)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", local_fixture.display()));
     JsonParser::parse(&text)
 }
 

@@ -29,9 +29,9 @@
   --crimson: #ff3864;
   --crimson-dim: rgba(255, 56, 100, 0.16);
   --violet: #b66dff;
-  --text-main: #e4edf8;
-  --text-muted: #869ab8;
-  --text-dim: #536888;
+  --text-main: #e8f0fa;
+  --text-muted: #9bb0ce;
+  --text-dim: #8ba3c7;
   --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, "Liberation Mono", monospace;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
 }
@@ -164,6 +164,11 @@ button:hover, select:hover {
   background: #1a2e4f;
 }
 
+button:focus-visible, select:focus-visible, input:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
 button.active {
   border-color: var(--cyan);
   background: var(--cyan-dim);
@@ -278,6 +283,7 @@ input[type="range"] {
 
 #hudWaveCanvas {
   cursor: crosshair;
+  touch-action: none;
 }
 
 /* View 4 Split: Beachball + SAC> Interactive Shell */
@@ -423,6 +429,50 @@ input[type="range"] {
 #dropOverlay.visible {
   display: flex;
 }
+
+@media (max-width: 1100px) {
+  html, body {
+    height: auto;
+    min-height: 100vh;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+  header.top-bar {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  main.workspace-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    min-height: auto;
+  }
+  section.panel {
+    min-height: 360px;
+  }
+  .canvas-stage {
+    min-height: 270px;
+  }
+}
+
+@media (max-width: 720px) {
+  .view4-body {
+    grid-template-columns: 1fr;
+  }
+  .beachball-col {
+    border-right: none;
+    border-bottom: 1px solid var(--border-dim);
+  }
+  .beachball-canvas-wrap {
+    min-height: 180px;
+  }
+  .sac-log {
+    min-height: 160px;
+    max-height: 240px;
+  }
+  .top-actions {
+    flex-wrap: wrap;
+  }
+}
 </style>
 </head>
 <body>
@@ -438,7 +488,7 @@ input[type="range"] {
     </div>
   </div>
 
-  <div class="telemetry-strip">
+  <div class="telemetry-strip" role="status" aria-live="polite">
     <div class="pill ok" id="wasmStatusPill">WASM32: INIT</div>
     <div class="pill">Δ <strong id="hdrGcarc">--</strong> | Dist <strong id="hdrDistKm">--</strong></div>
     <div class="pill">BAZ <strong id="hdrBaz">--</strong> | Flinn Rect <strong id="hdrRect">--</strong></div>
@@ -518,8 +568,8 @@ input[type="range"] {
     </div>
 
     <div class="canvas-stage" id="waveStage">
-      <canvas id="glWaveCanvas"></canvas>
-      <canvas id="hudWaveCanvas"></canvas>
+      <canvas id="glWaveCanvas" aria-label="WebGL2 3-component seismic waveform oscilloscope"></canvas>
+      <canvas id="hudWaveCanvas" role="application" tabindex="0" aria-label="Interactive waveform zoom, pan, and plotpk phase picker canvas (press R to reset zoom, +/- to zoom, arrows to pan)"></canvas>
     </div>
   </section>
 
@@ -628,7 +678,7 @@ input[type="range"] {
           <button class="sac-chip" data-cmd="taup ak135">taup ak135</button>
           <button class="sac-chip" data-cmd="lh">lh</button>
         </div>
-        <div class="sac-log" id="sacLog"></div>
+        <div class="sac-log" id="sacLog" role="log" aria-live="polite" aria-label="SAC shell command output"></div>
         <div class="sac-input-row">
           <span class="sac-prompt">SAC&gt;</span>
           <input type="text" id="sacInput" placeholder="Type SAC command (e.g. bp co 0.05 2.0 n 4 p 2, rot to gcp, apk morse, taup prem, lh, help)..." autocomplete="off" spellcheck="false">
@@ -1213,9 +1263,29 @@ function unpackEsrpBuffer(u8) {
 class WebGL2WaveformRenderer {
   constructor(canvas) {
     this.canvas = canvas;
-    this.gl = canvas.getContext("webgl2", { antialias: true, alpha: false, powerPreference: "high-performance" });
+    this.gl = null;
+    this.contextLost = false;
     this.program = null;
+    this.vao = null;
     this.vbo = null;
+    try {
+      this.gl = canvas.getContext("webgl2", { antialias: true, alpha: false, powerPreference: "high-performance" });
+    } catch {
+      this.gl = null;
+    }
+    canvas.addEventListener("webglcontextlost", (ev) => {
+      ev.preventDefault();
+      this.contextLost = true;
+      this.program = null;
+      appendSacLog("[webgl2] GPU context lost — falling back to 2D Canvas renderer.", "warn");
+      renderView1Waveforms();
+    }, false);
+    canvas.addEventListener("webglcontextrestored", () => {
+      this.contextLost = false;
+      this.initShaders();
+      appendSacLog("[webgl2] GPU context restored.", "ok");
+      renderView1Waveforms();
+    }, false);
     if (this.gl) {
       this.initShaders();
     }
@@ -1223,6 +1293,7 @@ class WebGL2WaveformRenderer {
 
   initShaders() {
     const gl = this.gl;
+    if (!gl || this.contextLost) return;
     const vsSrc = `#version 300 es
       in vec2 a_pos;
       void main() {
@@ -1254,7 +1325,12 @@ class WebGL2WaveformRenderer {
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      return;
+    }
     this.program = prog;
     this.locPos = gl.getAttribLocation(prog, "a_pos");
     this.locColor = gl.getUniformLocation(prog, "u_color");
@@ -1268,7 +1344,7 @@ class WebGL2WaveformRenderer {
 
   render(traces3, envZ, morseCf, viewStartIdx, viewEndIdx) {
     const gl = this.gl;
-    if (!gl || !this.program) return false;
+    if (!gl || this.contextLost || !this.program || gl.isContextLost()) return false;
     const w = this.canvas.width;
     const h = this.canvas.height;
     gl.viewport(0, 0, w, h);
@@ -2585,22 +2661,22 @@ function downloadBlob(bytes, filename) {
 }
 
 function bindEvents() {
-  // View 1 zoom, pan & click-to-pick (`plotpk`):
+  // View 1 zoom, pan & click/tap-to-pick (`plotpk`) via Pointer Events (mouse + touch + pen):
   const hud = document.getElementById("hudWaveCanvas");
+  const activePointers = new Map();
   let dragging = false;
   let dragMoved = false;
+  let dragPointerId = null;
   let dragStartX = 0;
   let dragStartRange = [0, 1];
+  let pinchStartDist = 0;
+  let pinchStartRange = [0, 1];
 
-  hud.addEventListener("wheel", (ev) => {
-    ev.preventDefault();
+  const zoomAroundFraction = (frac, factor) => {
     if (!state.rawTraces.length) return;
-    const rect = hud.getBoundingClientRect();
-    const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
     const nMax = state.rawTraces[0].samples.length - 1;
     const curSpan = state.viewEndIdx - state.viewStartIdx;
     const anchor = state.viewStartIdx + frac * curSpan;
-    const factor = ev.deltaY < 0 ? 0.78 : 1.28;
     const nextSpan = Math.max(40, Math.min(nMax, curSpan * factor));
     let s = anchor - frac * nextSpan;
     let e = s + nextSpan;
@@ -2609,16 +2685,46 @@ function bindEvents() {
     state.viewStartIdx = s;
     state.viewEndIdx = e;
     renderView1Waveforms();
+  };
+
+  const panByFraction = (deltaFrac) => {
+    if (!state.rawTraces.length) return;
+    const nMax = state.rawTraces[0].samples.length - 1;
+    const span = state.viewEndIdx - state.viewStartIdx;
+    const s = Math.max(0, Math.min(nMax - span, state.viewStartIdx + deltaFrac * span));
+    state.viewStartIdx = s;
+    state.viewEndIdx = s + span;
+    renderView1Waveforms();
+  };
+
+  hud.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    if (!state.rawTraces.length) return;
+    const rect = hud.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+    zoomAroundFraction(frac, ev.deltaY < 0 ? 0.78 : 1.28);
   }, { passive: false });
 
-  hud.addEventListener("mousedown", (ev) => {
-    dragging = true;
-    dragMoved = false;
-    dragStartX = ev.clientX;
-    dragStartRange = [state.viewStartIdx, state.viewEndIdx];
+  hud.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0 && ev.pointerType === "mouse") return;
+    activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    try { hud.setPointerCapture(ev.pointerId); } catch {}
+    if (activePointers.size === 2) {
+      const pts = Array.from(activePointers.values());
+      pinchStartDist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      pinchStartRange = [state.viewStartIdx, state.viewEndIdx];
+      dragging = false;
+      dragMoved = true;
+    } else if (activePointers.size === 1) {
+      dragging = true;
+      dragMoved = false;
+      dragPointerId = ev.pointerId;
+      dragStartX = ev.clientX;
+      dragStartRange = [state.viewStartIdx, state.viewEndIdx];
+    }
   });
 
-  window.addEventListener("mousemove", (ev) => {
+  hud.addEventListener("pointermove", (ev) => {
     const rect = hud.getBoundingClientRect();
     const xRel = (ev.clientX - rect.left) / rect.width;
     if (xRel >= 0.04 && xRel <= 0.98 && ev.clientY >= rect.top && ev.clientY <= rect.bottom && state.rawTraces.length) {
@@ -2630,28 +2736,61 @@ function bindEvents() {
       state.hoverSampleIdx = null;
     }
 
-    if (dragging && state.rawTraces.length) {
+    if (activePointers.has(ev.pointerId)) {
+      activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    }
+
+    if (activePointers.size === 2 && state.rawTraces.length) {
+      const pts = Array.from(activePointers.values());
+      const curDist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const midX = 0.5 * (pts[0].x + pts[1].x);
+      const frac = Math.max(0, Math.min(1, (midX - rect.left) / rect.width));
+      const nMax = state.rawTraces[0].samples.length - 1;
+      const baseSpan = pinchStartRange[1] - pinchStartRange[0];
+      const nextSpan = Math.max(40, Math.min(nMax, baseSpan * (pinchStartDist / curDist)));
+      const anchor = pinchStartRange[0] + frac * baseSpan;
+      let s = anchor - frac * nextSpan;
+      let e = s + nextSpan;
+      if (s < 0) { e -= s; s = 0; }
+      if (e > nMax) { s = Math.max(0, s - (e - nMax)); e = nMax; }
+      state.viewStartIdx = s;
+      state.viewEndIdx = e;
+    } else if (dragging && ev.pointerId === dragPointerId && state.rawTraces.length) {
       const dx = ev.clientX - dragStartX;
       if (Math.abs(dx) > 4) dragMoved = true;
       const span = dragStartRange[1] - dragStartRange[0];
       const deltaIdx = -(dx / (rect.width * 0.94)) * span;
       const nMax = state.rawTraces[0].samples.length - 1;
-      let s = Math.max(0, Math.min(nMax - span, dragStartRange[0] + deltaIdx));
+      const s = Math.max(0, Math.min(nMax - span, dragStartRange[0] + deltaIdx));
       state.viewStartIdx = s;
       state.viewEndIdx = s + span;
     }
     renderView1Waveforms();
   });
 
-  window.addEventListener("mouseup", (ev) => {
-    if (dragging && !dragMoved && ev.target === hud && state.hoverSampleIdx !== null) {
+  const finishPointer = (ev, allowPick) => {
+    activePointers.delete(ev.pointerId);
+    try { hud.releasePointerCapture(ev.pointerId); } catch {}
+    if (allowPick && dragging && ev.pointerId === dragPointerId && !dragMoved && state.hoverSampleIdx !== null && state.rawTraces.length) {
       const label = ev.shiftKey ? "S" : "P";
       state.manualPicks.push({ sampleIdx: state.hoverSampleIdx, label });
       if (state.manualPicks.length > 6) state.manualPicks.shift();
       appendSacLog(`  [plotpk] Marked ${label} pick at +${(state.hoverSampleIdx / state.rawTraces[0].fs).toFixed(2)}s.`, "ok");
       renderView1Waveforms();
     }
-    dragging = false;
+    if (ev.pointerId === dragPointerId) {
+      dragging = false;
+      dragPointerId = null;
+    }
+  };
+
+  hud.addEventListener("pointerup", (ev) => finishPointer(ev, true));
+  hud.addEventListener("pointercancel", (ev) => finishPointer(ev, false));
+  hud.addEventListener("pointerleave", () => {
+    if (!dragging) {
+      state.hoverSampleIdx = null;
+      renderView1Waveforms();
+    }
   });
 
   hud.addEventListener("dblclick", () => {
@@ -2659,6 +2798,44 @@ function bindEvents() {
     state.viewStartIdx = 0;
     state.viewEndIdx = state.rawTraces[0].samples.length - 1;
     renderView1Waveforms();
+  });
+
+  // Global keyboard shortcuts (when not editing an input/select/textarea):
+  window.addEventListener("keydown", (ev) => {
+    const tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toUpperCase() : "";
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    if (ev.key === "r" || ev.key === "R") {
+      if (!state.rawTraces.length) return;
+      state.viewStartIdx = 0;
+      state.viewEndIdx = state.rawTraces[0].samples.length - 1;
+      renderView1Waveforms();
+    } else if (ev.key === "+" || ev.key === "=") {
+      ev.preventDefault();
+      zoomAroundFraction(0.5, 0.72);
+    } else if (ev.key === "-" || ev.key === "_") {
+      ev.preventDefault();
+      zoomAroundFraction(0.5, 1.38);
+    } else if (ev.key === "ArrowLeft") {
+      ev.preventDefault();
+      panByFraction(-0.15);
+    } else if (ev.key === "ArrowRight") {
+      ev.preventDefault();
+      panByFraction(0.15);
+    } else if (ev.key === "g" || ev.key === "G") {
+      document.getElementById("btnGlitchToggle").click();
+    } else if (ev.key === "e" || ev.key === "E") {
+      document.getElementById("btnEnvToggle").click();
+    } else if (ev.key === "1") {
+      document.getElementById("btnRotZNE").click();
+    } else if (ev.key === "2") {
+      document.getElementById("btnRotZRT").click();
+    } else if (ev.key === "3") {
+      document.getElementById("btnRotLQT").click();
+    } else if (ev.key === "/") {
+      ev.preventDefault();
+      document.getElementById("sacInput").focus();
+    }
   });
 
   // View 1 Controls:
@@ -2888,8 +3065,9 @@ async function bootStudio() {
     document.getElementById("wasmStatusPill").textContent =
       `WASM32 +SIMD128 READY (ABI v${abi}, ${(wasmBytes.length / 1024).toFixed(0)} KiB, ${instMs.toFixed(1)} ms)`;
 
+    const glMode = glRenderer && glRenderer.gl && glRenderer.program ? "WebGL2" : "2D Canvas fallback";
     appendSacLog(
-      `EarthSnail v${EARTHSNAIL_WASM_BUILD_META.version} • Inline WASM32 +SIMD128 (${EARTHSNAIL_WASM_BUILD_META.v128_op_bytes} v128 ops, 0 external imports). Type 'help' or click a chip above.`,
+      `EarthSnail v${EARTHSNAIL_WASM_BUILD_META.version} • Inline WASM32 +SIMD128 (${EARTHSNAIL_WASM_BUILD_META.v128_op_bytes} v128 ops, 0 imports, ${glMode}). Shortcuts: R reset, +/- zoom, ←/→ pan, G glitch, E envelope, 1/2/3 rot, / SAC>.`,
       "ok"
     );
 

@@ -3,9 +3,13 @@ name = "earthsnail-dsp"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+authors.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "../../README.md"
 description = "Pure-Rust seismological signal processing, FFT, SOS filters, deconvolution, PPSD, pickers, 3C polarization, f-k, and RF."
+keywords = ["seismology", "dsp", "fft", "no-std", "filtering"]
+categories = ["no-std", "science", "algorithms", "mathematics"]
 
 [features]
 default = ["std"]

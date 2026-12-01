@@ -8,6 +8,13 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   PYTHONUTF8: '1'
@@ -18,6 +25,21 @@ defaults:
     shell: bash
 
 jobs:
+  gfm-math-audit:
+    name: GFM KaTeX Math Compliance (22 Invariant Rules)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Run 22-Rule GFM/KaTeX Math Linter
+        run: python scripts/audit_gfm_math.py README.md docs/ARCHITECTURE.md tests/fixtures/MANIFEST.md
+
   rust-and-bindings:
     name: Build, Clippy, Release Tests, WASM32 & Python FFI (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -28,36 +50,28 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
-      - name: Set up Rust Stable Toolchain (+ wasm32-unknown-unknown)
+      - name: Set up Rust Stable Toolchain (+ wasm32 & aarch64 targets)
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown,aarch64-unknown-linux-gnu,aarch64-apple-darwin
+
+      - name: Cache Cargo Artifacts
+        uses: Swatinem/rust-cache@v2
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
-      - name: Set up Node.js 22 (WASM32 Lockstep & Portable Studio Audit)
-        uses: actions/setup-node@v4
+      - name: Set up Node.js 24 (WASM32 Lockstep & Portable Studio Audit)
+        uses: actions/setup-node@v6
         with:
-          node-version: '22'
-
-      - name: Cache Cargo Registry and Target Artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
+          node-version: '24'
 
       - name: Zero-Dependency & Zero-Sys Tree Audit
-        shell: bash
         run: |
           cargo tree --workspace -e normal
           if cargo tree --workspace -e normal | grep -E '(-sys|openssl|fftw|libmseed|libxml)'; then
@@ -65,13 +79,23 @@ jobs:
             exit 1
           fi
 
-      - name: Clippy Lint (Workspace All-Targets + Strict no_std Crates)
+      - name: Clippy Lint (Workspace All-Targets, Strict no_std & Cross-ISA)
         run: |
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo clippy -p earthsnail-core --no-default-features -- -D warnings
-          cargo clippy -p earthsnail-io --no-default-features -- -D warnings
-          cargo clippy -p earthsnail-dsp --no-default-features -- -D warnings
-          cargo clippy -p earthsnail-taup --no-default-features -- -D warnings
+          cargo clippy --workspace --release --all-targets -- -D warnings
+          cargo clippy -p earthsnail-core --no-default-features --release -- -D warnings
+          cargo clippy -p earthsnail-io --no-default-features --release -- -D warnings
+          cargo clippy -p earthsnail-dsp --no-default-features --release -- -D warnings
+          cargo clippy -p earthsnail-taup --no-default-features --release -- -D warnings
+          cargo clippy -p earthsnail-wasm --target wasm32-unknown-unknown --release --lib -- -D warnings
+          cargo clippy -p earthsnail-wasm --target aarch64-unknown-linux-gnu --release --lib -- -D warnings
+          cargo clippy -p earthsnail-wasm --target aarch64-apple-darwin --release --lib -- -D warnings
+
+      - name: Verify C99, C11 & C++17 Header Compilation (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c crates/earthsnail-wasm/include/earthsnail.h
+          gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c crates/earthsnail-wasm/include/earthsnail.h
+          g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -x c++ crates/earthsnail-wasm/include/earthsnail.h
 
       - name: Check & Build WASM32 (+simd128) Target
         run: |
@@ -118,12 +142,15 @@ jobs:
           - earthsnail-wasm
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Rust Nightly with Miri
         uses: dtolnay/rust-toolchain@nightly
         with:
           components: miri, rust-src
+
+      - name: Cache Cargo Artifacts
+        uses: Swatinem/rust-cache@v2
 
       - name: Run Miri Soundness Audit (0 UB, 0 Leaks)
         run: |

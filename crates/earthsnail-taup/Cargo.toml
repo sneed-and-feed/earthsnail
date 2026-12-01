@@ -3,9 +3,13 @@ name = "earthsnail-taup"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+authors.workspace = true
 license.workspace = true
-description = "Pure-Rust global spherical ray tracing (iasp91, ak135, prem, Bulland-Chapman tau(p), phase parser, time/pierce/path/curve, locator)."
 repository.workspace = true
+readme = "../../README.md"
+description = "Pure-Rust global spherical ray tracing (iasp91, ak135, prem, Buland-Chapman tau(p), phase parser, time/pierce/path/curve, locator)."
+keywords = ["seismology", "taup", "ray-tracing", "geophysics", "no-std"]
+categories = ["no-std", "science", "simulation", "algorithms"]
 
 [features]
 default = ["std"]

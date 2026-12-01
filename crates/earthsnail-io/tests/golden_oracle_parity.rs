@@ -20,9 +20,13 @@ use earthsnail_io::{
     WaveformFormat,
 };
 
-const ORACLE_STAGING_IO_DIR: &str = r"C:\Users\x\.gemini\antigravity\brain\566443e0-66bc-4144-a363-aad888d88d34\scratch\oracle_staging\fixtures\io";
-
 fn io_fixture_path(rel: &str) -> PathBuf {
+    if let Ok(custom) = std::env::var("EARTHSNAIL_ORACLE_FIXTURES") {
+        let p = PathBuf::from(custom).join("io").join(rel);
+        if p.exists() {
+            return p;
+        }
+    }
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let repo_candidate = manifest_dir
         .join("..")
@@ -31,10 +35,13 @@ fn io_fixture_path(rel: &str) -> PathBuf {
         .join("fixtures")
         .join("io")
         .join(rel);
-    if repo_candidate.exists() {
-        return repo_candidate;
-    }
-    Path::new(ORACLE_STAGING_IO_DIR).join(rel)
+    assert!(
+        repo_candidate.exists(),
+        "could not locate I/O fixture '{}' in EARTHSNAIL_ORACLE_FIXTURES or {}",
+        rel,
+        repo_candidate.display()
+    );
+    repo_candidate
 }
 
 // ---------------------------------------------------------------------------

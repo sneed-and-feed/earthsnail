@@ -1,6 +1,6 @@
-# Rust / Cargo build artifacts and isolated worker target caches
+# Rust / Cargo build artifacts
 /target/
-/target_workers/
+/target_*/
 **/target/
 
 # Python / Oracle staging virtual environments & caches

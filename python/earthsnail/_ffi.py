@@ -117,18 +117,8 @@ def find_native_library(explicit_path: Optional[Union[str, pathlib.Path]] = None
     search_dirs: list[pathlib.Path] = [
         pkg_dir,
         repo_root / "target" / "release",
-        repo_root / "target_workers" / "studio_wasm" / "release",
+        repo_root / "target" / "debug",
     ]
-    target_workers = repo_root / "target_workers"
-    if target_workers.is_dir():
-        for child in sorted(target_workers.iterdir()):
-            rel = child / "release"
-            if rel.is_dir() and rel not in search_dirs:
-                search_dirs.append(rel)
-            dbg = child / "debug"
-            if dbg.is_dir():
-                search_dirs.append(dbg)
-    search_dirs.append(repo_root / "target" / "debug")
 
     for d in search_dirs:
         for name in names:

@@ -3,9 +3,13 @@ name = "earthsnail-io"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+authors.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "../../README.md"
 description = "Pure-Rust waveform, metadata, and network I/O (SAC, miniSEED v2/v3, GeoCSV, SACPZ, StationXML, QuakeML, FDSNWS, SeedLink v4)."
+keywords = ["seismology", "miniseed", "sac", "stationxml", "no-std"]
+categories = ["no-std", "science", "encoding", "parser-implementations"]
 
 [features]
 default = ["std"]
