@@ -54,8 +54,10 @@ fn miri_alloc_free_and_adversarial_pointer_safety() {
             ES_ERR_NULL_PTR
         );
         // Misaligned f64 pointer:
-        let raw_bytes = [0u8; 64];
-        let mis_f64 = raw_bytes.as_ptr().add(1) as *mut f64;
+        #[repr(align(64))]
+        struct AlignedScratch([u8; 64]);
+        let raw_bytes = AlignedScratch([0u8; 64]);
+        let mis_f64 = raw_bytes.0.as_ptr().add(1) as *mut f64;
         assert_eq!(
             es_wgs84_geodesic(0.0, 0.0, 10.0, 20.0, mis_f64),
             ES_ERR_NULL_PTR
@@ -71,7 +73,7 @@ fn miri_alloc_free_and_adversarial_pointer_safety() {
         let mut dummy_len: usize = 0;
         assert_eq!(
             es_decode_waveforms(
-                raw_bytes.as_ptr(),
+                raw_bytes.0.as_ptr(),
                 usize::MAX,
                 &mut dummy_ptr,
                 &mut dummy_len
