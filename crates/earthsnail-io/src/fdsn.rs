@@ -870,7 +870,7 @@ impl TcpHttpTransport {
                 }
                 if loc.starts_with("https://") {
                     return Err(EarthSnailError::Network(format!(
-                        "HTTP {} redirect points to TLS-only HTTPS endpoint '{loc}'; supply a TLS-capable HttpTransport implementation",
+                        "HTTP {} redirect points to TLS-only HTTPS endpoint '{loc}'; supply a TLS-capable HttpTransport or run the local HTTPS proxy bridge (`python -m earthsnail.earthsnail_https_proxy`) with FdsnProvider::Custom(\"http://127.0.0.1:<PORT>\")",
                         resp.status_code
                     )));
                 }
@@ -916,7 +916,7 @@ fn parse_http_url(url: &str) -> Result<ParsedHttpUrl> {
     let trimmed = url.trim();
     if trimmed.starts_with("https://") {
         return Err(EarthSnailError::Unsupported(format!(
-            "HTTPS URL '{trimmed}' requires a TLS-capable HttpTransport; built-in zero-dep TcpHttpTransport supports plain HTTP ('http://')"
+            "HTTPS URL '{trimmed}' requires a TLS-capable HttpTransport; built-in zero-dep TcpHttpTransport supports plain HTTP ('http://'). Run the local HTTPS proxy bridge (`python -m earthsnail.earthsnail_https_proxy`) and point FdsnProvider::Custom(\"http://127.0.0.1:<PORT>\") at it"
         )));
     }
     let after_scheme = trimmed.strip_prefix("http://").ok_or_else(|| {
@@ -1410,5 +1410,13 @@ mod tests {
         let err_301 = client_301.get_waveforms(&q).unwrap_err();
         h301.join().unwrap();
         assert!(matches!(err_301, EarthSnailError::Network(_)));
+        assert!(err_301.to_string().contains("earthsnail_https_proxy"));
+
+        // 4. Direct https:// URL -> Unsupported error mentioning local HTTPS proxy bridge
+        let direct_err = TcpHttpTransport::default()
+            .get("https://service.earthscope.org/fdsnws/dataselect/1/version")
+            .unwrap_err();
+        assert!(matches!(direct_err, EarthSnailError::Unsupported(_)));
+        assert!(direct_err.to_string().contains("earthsnail_https_proxy"));
     }
 }
