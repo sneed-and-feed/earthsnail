@@ -10,12 +10,19 @@ import json
 import pathlib
 import socketserver
 import ssl
+import sys
+import tempfile
 import threading
 import time
+import unittest
 import urllib.request
 
-import earthsnail as es
-from earthsnail.earthsnail_https_proxy import (
+_PY_ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(_PY_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PY_ROOT))
+
+import earthsnail as es  # noqa: E402
+from earthsnail.earthsnail_https_proxy import (  # noqa: E402
     FDSN_PROVIDERS,
     ConditionalHttpsFetcher,
     FdsnHttpsClient,
@@ -134,150 +141,162 @@ def _start_mock_fdsn_upstream(mseed_bytes: bytes, stationxml_bytes: bytes):
     return srv, t, f"http://127.0.0.1:{port}", state
 
 
-def test_all_fdsn_presets_and_verified_tls_default() -> None:
-    for preset in ("EARTHSCOPE", "IRIS", "IRIS_HTTP", "USGS", "ORFEUS", "GEOFON", "INGV", "ETHZ"):
-        assert preset in FDSN_PROVIDERS
-        url = resolve_provider_base_url(preset)
-        assert url.startswith(("http://", "https://"))
+class EarthSnailHttpsProxyTest(unittest.TestCase):
+    def test_all_fdsn_presets_and_verified_tls_default(self) -> None:
+        for preset in ("EARTHSCOPE", "IRIS", "IRIS_HTTP", "USGS", "ORFEUS", "GEOFON", "INGV", "ETHZ"):
+            assert preset in FDSN_PROVIDERS
+            url = resolve_provider_base_url(preset)
+            assert url.startswith(("http://", "https://"))
 
-    fetcher_default = ConditionalHttpsFetcher()
-    try:
-        assert fetcher_default.ssl_context.verify_mode == ssl.CERT_REQUIRED
-    finally:
-        fetcher_default.close()
+        fetcher_default = ConditionalHttpsFetcher()
+        try:
+            assert fetcher_default.ssl_context.verify_mode == ssl.CERT_REQUIRED
+        finally:
+            fetcher_default.close()
 
-    fetcher_insecure = ConditionalHttpsFetcher(allow_insecure_tls=True)
-    try:
-        assert fetcher_insecure.ssl_context.verify_mode == ssl.CERT_NONE
-    finally:
-        fetcher_insecure.close()
+        fetcher_insecure = ConditionalHttpsFetcher(allow_insecure_tls=True)
+        try:
+            assert fetcher_insecure.ssl_context.verify_mode == ssl.CERT_NONE
+        finally:
+            fetcher_insecure.close()
 
-
-def test_sqlite_wal_cache_persistence(tmp_path: pathlib.Path) -> None:
-    db_path = tmp_path / "fdsn_cache.sqlite3"
-    cache = SqliteHttpCache(db_path)
-    try:
-        assert cache.journal_mode() == "wal"
-        cache.put(
-            "https://service.earthscope.org/fdsnws/dataselect/1/query?network=IU",
-            200,
-            "application/vnd.fdsn.mseed",
-            b"payload-123",
-            etag='"abc"',
-            last_modified="Wed, 01 Jan 2025 00:00:00 GMT",
-        )
-    finally:
-        cache.close()
-
-    cache2 = SqliteHttpCache(db_path)
-    try:
-        assert cache2.journal_mode() == "wal"
-        row = cache2.get("https://service.earthscope.org/fdsnws/dataselect/1/query?network=IU")
-        assert row is not None
-        assert row["body"] == b"payload-123"
-        assert row["etag"] == '"abc"'
-    finally:
-        cache2.close()
-
-
-def test_proxy_end_to_end_304_revalidation_post_retry_and_ffi_decode(tmp_path: pathlib.Path) -> None:
-    samples = [float((i * 11 - (i % 6) * 23) + 500) for i in range(160)]
-    mseed_bytes = es.encode_mseed2_steim2(samples, 20.0, channel="IU.ANMO.00.BHZ")
-    stationxml_bytes = (FIXTURES_IO / "iu_anmo_bhz.xml").read_bytes()
-
-    upstream_srv, upstream_thread, upstream_url, state = _start_mock_fdsn_upstream(mseed_bytes, stationxml_bytes)
-    db_path = tmp_path / "proxy_cache.sqlite3"
-    direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    try:
-        fetcher = ConditionalHttpsFetcher(cache_db_path=db_path, sleep_fn=lambda _s: None)
-        with FdsnHttpsProxyServer(
-            default_provider=upstream_url,
-            cache_db_path=db_path,
-            fetcher=fetcher,
-            provider_overrides={"EARTHSCOPE": upstream_url, "USGS": upstream_url},
-        ) as proxy:
-            # 1. Default route GET (MISS -> cached in SQLite WAL)
-            q_url = f"{proxy.base_url}/fdsnws/dataselect/1/query?network=IU&station=ANMO&channel=BHZ"
-            with direct_opener.open(q_url, timeout=5) as r1:
-                assert r1.status == 200
-                assert r1.headers.get("X-EarthSnail-Cache") == "MISS"
-                b1 = r1.read()
-            traces1 = es.read_waveforms(b1)
-            assert len(traces1) == 1
-            assert list(traces1[0].samples) == samples
-            assert state["dataselect_hits"] == 1
-            assert state["dataselect_304"] == 0
-
-            # 2. Second GET triggers conditional ETag/If-Modified-Since -> upstream 304 -> cached 200 payload!
-            with direct_opener.open(q_url, timeout=5) as r2:
-                assert r2.status == 200
-                assert r2.headers.get("X-EarthSnail-Cache") == "REVALIDATED-304"
-                b2 = r2.read()
-            assert b2 == b1
-            assert state["dataselect_hits"] == 1
-            assert state["dataselect_304"] == 1
-
-            # 3. Multi-provider route `/provider/usgs/...` works cleanly
-            usgs_url = f"{proxy.provider_url('usgs')}/fdsnws/station/1/query?network=IU&station=ANMO"
-            with direct_opener.open(usgs_url, timeout=5) as rs:
-                assert rs.status == 200
-                xml_body = rs.read()
-            parsed = es.parse_stationxml_eval_response(xml_body, [0.5, 1.0], channel="IU.ANMO.00.BHZ")
-            assert len(parsed.response) == 2
-
-            # 4. Bulk POST forwarding
-            post_req = urllib.request.Request(
-                f"{proxy.base_url}/fdsnws/dataselect/1/query",
-                data=b"IU ANMO 00 BHZ 2020-01-01T00:00:00 2020-01-01T00:01:00\n",
-                headers={"Content-Type": "text/plain"},
-                method="POST",
-            )
-            with direct_opener.open(post_req, timeout=5) as rp:
-                assert rp.status == 200
-                assert len(es.read_waveforms(rp.read())) == 1
-            assert state["post_hits"] == 1
-
-            # 5. Transient 503 retries and recovers
-            with direct_opener.open(f"{proxy.base_url}/flaky", timeout=5) as rf:
-                assert rf.status == 200
-                assert rf.read() == b"recovered-ok"
-            assert state["flaky_attempts"] == 2
-
-            # 6. /health endpoint reports WAL & 304 metrics
-            with direct_opener.open(f"{proxy.base_url}/health", timeout=5) as rh:
-                health = json.loads(rh.read().decode("utf-8"))
-            assert health["status"] == "ok"
-            assert health["cache"]["journal_mode"] == "wal"
-            assert health["metrics"]["revalidated_304"] >= 1
-
-        fetcher.close()
-
-        # 7. Direct Python FdsnHttpsClient piping straight into earthsnail.h + per-host lock check
-        with FdsnHttpsClient(upstream_url, cache_db_path=tmp_path / "direct_client.sqlite3") as client:
-            tr1, resp1 = client.get_waveforms("IU", "ANMO", "00", "BHZ", "2020-01-01T00:00:00", "2020-01-01T00:00:10")
-            assert resp1.status_code == 200 and not resp1.revalidated_304
-            assert list(tr1[0].samples) == samples
-
-            tr2, resp2 = client.get_waveforms("IU", "ANMO", "00", "BHZ", "2020-01-01T00:00:00", "2020-01-01T00:00:10")
-            assert resp2.status_code == 200 and resp2.revalidated_304 and resp2.from_cache
-            assert list(tr2[0].samples) == samples
-
-            # Verify per-host lock serializes concurrent fetches to the same host
-            state["max_concurrent"] = 0
-            threads = [
-                threading.Thread(
-                    target=lambda i=i: client.fetcher.fetch(
-                        f"{upstream_url}/fdsnws/dataselect/1/query?slow=1&i={i}", bypass_cache=True
-                    )
+    def test_sqlite_wal_cache_persistence(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp_path = pathlib.Path(td)
+            db_path = tmp_path / "fdsn_cache.sqlite3"
+            cache = SqliteHttpCache(db_path)
+            try:
+                assert cache.journal_mode() == "wal"
+                cache.put(
+                    "https://service.earthscope.org/fdsnws/dataselect/1/query?network=IU",
+                    200,
+                    "application/vnd.fdsn.mseed",
+                    b"payload-123",
+                    etag='"abc"',
+                    last_modified="Wed, 01 Jan 2025 00:00:00 GMT",
                 )
-                for i in range(4)
-            ]
-            for th in threads:
-                th.start()
-            for th in threads:
-                th.join()
-            assert state["max_concurrent"] == 1
-    finally:
-        upstream_srv.shutdown()
-        upstream_srv.server_close()
-        upstream_thread.join(timeout=3.0)
+            finally:
+                cache.close()
+
+            cache2 = SqliteHttpCache(db_path)
+            try:
+                assert cache2.journal_mode() == "wal"
+                row = cache2.get("https://service.earthscope.org/fdsnws/dataselect/1/query?network=IU")
+                assert row is not None
+                assert row["body"] == b"payload-123"
+                assert row["etag"] == '"abc"'
+            finally:
+                cache2.close()
+
+    def test_proxy_end_to_end_304_revalidation_post_retry_and_ffi_decode(self) -> None:
+        samples = [float((i * 11 - (i % 6) * 23) + 500) for i in range(160)]
+        mseed_bytes = es.encode_mseed2_steim2(samples, 20.0, channel="IU.ANMO.00.BHZ")
+        stationxml_bytes = (FIXTURES_IO / "iu_anmo_bhz.xml").read_bytes()
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp_path = pathlib.Path(td)
+            upstream_srv, upstream_thread, upstream_url, state = _start_mock_fdsn_upstream(
+                mseed_bytes, stationxml_bytes
+            )
+            db_path = tmp_path / "proxy_cache.sqlite3"
+            direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            fetcher = ConditionalHttpsFetcher(cache_db_path=db_path, sleep_fn=lambda _s: None)
+            try:
+                with FdsnHttpsProxyServer(
+                    default_provider=upstream_url,
+                    cache_db_path=db_path,
+                    fetcher=fetcher,
+                    provider_overrides={"EARTHSCOPE": upstream_url, "USGS": upstream_url},
+                ) as proxy:
+                    # 1. Default route GET (MISS -> cached in SQLite WAL)
+                    q_url = f"{proxy.base_url}/fdsnws/dataselect/1/query?network=IU&station=ANMO&channel=BHZ"
+                    with direct_opener.open(q_url, timeout=5) as r1:
+                        assert r1.status == 200
+                        assert r1.headers.get("X-EarthSnail-Cache") == "MISS"
+                        b1 = r1.read()
+                    traces1 = es.read_waveforms(b1)
+                    assert len(traces1) == 1
+                    assert list(traces1[0].samples) == samples
+                    assert state["dataselect_hits"] == 1
+                    assert state["dataselect_304"] == 0
+
+                    # 2. Second GET triggers conditional ETag/If-Modified-Since -> upstream 304 -> cached 200 payload!
+                    with direct_opener.open(q_url, timeout=5) as r2:
+                        assert r2.status == 200
+                        assert r2.headers.get("X-EarthSnail-Cache") == "REVALIDATED-304"
+                        b2 = r2.read()
+                    assert b2 == b1
+                    assert state["dataselect_hits"] == 1
+                    assert state["dataselect_304"] == 1
+
+                    # 3. Multi-provider route `/provider/usgs/...` works cleanly
+                    usgs_url = f"{proxy.provider_url('usgs')}/fdsnws/station/1/query?network=IU&station=ANMO"
+                    with direct_opener.open(usgs_url, timeout=5) as rs:
+                        assert rs.status == 200
+                        xml_body = rs.read()
+                    parsed = es.parse_stationxml_eval_response(xml_body, [0.5, 1.0], channel="IU.ANMO.00.BHZ")
+                    assert len(parsed.response) == 2
+
+                    # 4. Bulk POST forwarding
+                    post_req = urllib.request.Request(
+                        f"{proxy.base_url}/fdsnws/dataselect/1/query",
+                        data=b"IU ANMO 00 BHZ 2020-01-01T00:00:00 2020-01-01T00:01:00\n",
+                        headers={"Content-Type": "text/plain"},
+                        method="POST",
+                    )
+                    with direct_opener.open(post_req, timeout=5) as rp:
+                        assert rp.status == 200
+                        assert len(es.read_waveforms(rp.read())) == 1
+                    assert state["post_hits"] == 1
+
+                    # 5. Transient 503 retries and recovers
+                    with direct_opener.open(f"{proxy.base_url}/flaky", timeout=5) as rf:
+                        assert rf.status == 200
+                        assert rf.read() == b"recovered-ok"
+                    assert state["flaky_attempts"] == 2
+
+                    # 6. /health endpoint reports WAL & 304 metrics
+                    with direct_opener.open(f"{proxy.base_url}/health", timeout=5) as rh:
+                        health = json.loads(rh.read().decode("utf-8"))
+                    assert health["status"] == "ok"
+                    assert health["cache"]["journal_mode"] == "wal"
+                    assert health["metrics"]["revalidated_304"] >= 1
+
+                # 7. Direct Python FdsnHttpsClient piping straight into earthsnail.h + per-host lock check
+                with FdsnHttpsClient(upstream_url, cache_db_path=tmp_path / "direct_client.sqlite3") as client:
+                    tr1, resp1 = client.get_waveforms(
+                        "IU", "ANMO", "00", "BHZ", "2020-01-01T00:00:00", "2020-01-01T00:00:10"
+                    )
+                    assert resp1.status_code == 200 and not resp1.revalidated_304
+                    assert list(tr1[0].samples) == samples
+
+                    tr2, resp2 = client.get_waveforms(
+                        "IU", "ANMO", "00", "BHZ", "2020-01-01T00:00:00", "2020-01-01T00:00:10"
+                    )
+                    assert resp2.status_code == 200 and resp2.revalidated_304 and resp2.from_cache
+                    assert list(tr2[0].samples) == samples
+
+                    # Verify per-host lock serializes concurrent fetches to the same host
+                    state["max_concurrent"] = 0
+                    threads = [
+                        threading.Thread(
+                            target=lambda i=i: client.fetcher.fetch(
+                                f"{upstream_url}/fdsnws/dataselect/1/query?slow=1&i={i}", bypass_cache=True
+                            )
+                        )
+                        for i in range(4)
+                    ]
+                    for th in threads:
+                        th.start()
+                    for th in threads:
+                        th.join()
+                    assert state["max_concurrent"] == 1
+            finally:
+                fetcher.close()
+                upstream_srv.shutdown()
+                upstream_srv.server_close()
+                upstream_thread.join(timeout=3.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
